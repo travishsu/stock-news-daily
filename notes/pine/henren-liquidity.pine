@@ -1,0 +1,188 @@
+//@version=6
+// 一個狠人（@henren778）2026-11-25 影片的流動性三條件框架
+// 三條件同時成立才算反轉，否則只是技術性反彈
+//
+// 長期版調整：
+//   1. CCC / VIX 門檻改滾動高點（VIX 另設下限，避免平靜期門檻過低）；
+//      CCC 需從滾動高點回落一定幅度才算通過，避免高檔小跌就誤判反轉
+//   2. SOFR−IORB 需連續 N 天超標才算數，濾掉月底/季底的結構性跳動
+//   3. 表格顯示各序列最後更新日，FRED 斷更時會標紅
+//   4. 2021-07-29 前 IORB 不存在，改用寫死的 IOER 歷史值，可回看 2018-04 之後
+//   5. 輔助指標 EFFR−IORB（不影響三條件判定）：SOFR 超標但 EFFR 仍低於 IORB，
+//      代表壓力只在有抵押的 repo 市場；EFFR 也升到 IORB 以上，代表擴散到整個資金市場（2019-09 型態）
+//
+// 掛在日線圖（如 NDX 日線）；FRED 資料晚一天更新。代碼若找不到，改 input 前綴（如 ECONOMICS:）
+indicator("狠人流動性三條件", shorttitle="HR Liquidity", overlay=false, precision=2)
+
+// ── 資料來源 ──
+gSrc    = "資料來源"
+sofrSym = input.symbol("FRED:SOFR",        "SOFR",                   group=gSrc)
+iorbSym = input.symbol("FRED:IORB",        "IORB（2021-07 起）",     group=gSrc)
+cccSym  = input.symbol("FRED:BAMLH0A3HYC", "CCC 利差 (OAS)",         group=gSrc)  // 殖利率版：FRED:BAMLH0A3HYCEY
+vixSym  = input.symbol("TVC:VIX",          "VIX",                    group=gSrc)
+effrSym = input.symbol("FRED:EFFR",        "EFFR（輔助）",           group=gSrc)
+
+// ── 門檻 ──
+gSpr     = "SOFR−IORB"
+tenseMax = input.float(3.0, "緊張上限 (bp)",               group=gSpr)
+numbMax  = input.float(5.0, "麻木上限 (bp)，超過=癱瘓",    group=gSpr)
+persistN = input.int(3,     "連續幾天超標才算數", minval=1, group=gSpr)
+
+gCcc   = "CCC 利差"
+cccLen = input.int(60, "滾動高點天數", minval=5, group=gCcc)
+cccDrop = input.float(5.0, "需從高點回落 (%)", minval=0, group=gCcc)
+
+gVix     = "VIX"
+vixLen   = input.int(60,     "滾動高點天數", minval=5, group=gVix)
+vixFloor = input.float(25.0, "門檻下限",               group=gVix)
+
+gEffr    = "EFFR−IORB（輔助，不影響判定）"
+effrNear = input.float(-3.0, "接近警戒 (bp)",           group=gEffr)
+effrMax  = input.float(0.0,  "擴散門檻 (bp)，超過=擴散", group=gEffr)
+
+staleDays = input.int(5, "資料超過幾天未更新就標紅", minval=1)
+
+// ── 取資料（日線） ──
+sofr    = request.security(sofrSym, "D", close)
+iorbNew = request.security(iorbSym, "D", close)
+ccc     = request.security(cccSym,  "D", close)
+vix     = request.security(vixSym,  "D", close)
+effr    = request.security(effrSym, "D", close)
+
+// IOER（2021-07-28 停發，之後由 IORB 取代）。TradingView 沒有 FRED:IOER，
+// 依 FRED 歷次調整寫死；SOFR 2018-04 才開始，所以只需 2018 之後。
+ioerAt(int t) =>
+    float r = na
+    if t >= timestamp("UTC", 2021, 6, 17)
+        r := 0.15
+    else if t >= timestamp("UTC", 2020, 3, 16)
+        r := 0.10
+    else if t >= timestamp("UTC", 2020, 3, 4)
+        r := 1.10
+    else if t >= timestamp("UTC", 2020, 1, 30)
+        r := 1.60
+    else if t >= timestamp("UTC", 2019, 10, 31)
+        r := 1.55
+    else if t >= timestamp("UTC", 2019, 9, 19)
+        r := 1.80
+    else if t >= timestamp("UTC", 2019, 8, 1)
+        r := 2.10
+    else if t >= timestamp("UTC", 2019, 5, 2)
+        r := 2.35
+    else if t >= timestamp("UTC", 2018, 12, 20)
+        r := 2.40
+    else if t >= timestamp("UTC", 2018, 9, 27)
+        r := 2.20
+    else if t >= timestamp("UTC", 2018, 6, 14)
+        r := 1.95
+    else if t >= timestamp("UTC", 2018, 3, 22)
+        r := 1.75
+    r
+
+iorb = na(iorbNew) ? ioerAt(time) : iorbNew
+
+// 各序列最後一筆資料的時間（gaps_off 會沿用最後一筆，time 也一併沿用）
+tSofr = request.security(sofrSym, "D", time)
+tIorb = na(iorbNew) ? time : request.security(iorbSym, "D", time)
+tCcc  = request.security(cccSym,  "D", time)
+tVix  = request.security(vixSym,  "D", time)
+tEffr = request.security(effrSym, "D", time)
+
+spreadBp = (sofr - iorb) * 100
+effrBp   = (effr - iorb) * 100
+
+// EFFR−IORB 分級：局部（壓力只在 repo）／接近／擴散（整個資金市場）
+effrSpread = effrBp > effrMax
+effrTxt = effrSpread ? "擴散" : effrBp > effrNear ? "接近" : "局部"
+effrCol = effrSpread ? color.red : effrBp > effrNear ? color.orange : color.gray
+
+// ── 連續超標計數 ──
+// 只在 SOFR 有新資料時才計數：FRED 晚發布、假日沒資料時，K 棒會沿用舊值，不能重複算天數
+// 假日在 FRED 是空值列（如感恩節），帶新時間戳但值是 na；na > 門檻 會得到 false，
+// 若不排除就會把連續天數歸零，所以空值列直接跳過
+newSpr = tSofr != nz(tSofr[1]) and not na(spreadBp)
+var int overTense = 0
+var int overNumb  = 0
+if newSpr
+    overTense := spreadBp > tenseMax ? overTense + 1 : 0
+    overNumb  := spreadBp > numbMax  ? overNumb  + 1 : 0
+
+paralyzed = overNumb >= persistN
+
+// 原始分級（當天值，僅供顯示）
+stateTxt = spreadBp <= tenseMax ? "緊張" : spreadBp <= numbMax ? "麻木" : "癱瘓"
+stateCol = spreadBp <= tenseMax ? color.yellow : spreadBp <= numbMax ? color.orange : color.red
+
+// ── 動態門檻 ──
+// CCC 含當根取高點：FRED 晚發布時新高會被沿用好幾根 K 棒，
+// 若用前一根的高點比較，創新高只會亮叉一天，之後就因為「等於前高」被誤判通過。
+// 門檻再往下打 cccDrop%：只是離開高點不夠，要真的回落才算
+cccHi = ta.highest(ccc, cccLen)
+cccTh = cccHi * (1 - cccDrop / 100)
+vixTh = math.max(ta.highest(vix, vixLen)[1], vixFloor)
+
+// ── 三條件 ──
+c1 = overTense < persistN   // 資金通道沒亂（未連續超標）
+c2 = cccDrop > 0 ? ccc <= cccTh : ccc < cccHi   // 最爛那層已從滾動高點回落
+c3 = vix <= vixTh           // 恐慌沒回來
+allOk = c1 and c2 and c3
+
+// ── 繪圖 ──
+plot(spreadBp, "SOFR−IORB (bp)", color=stateCol, style=plot.style_columns)
+plot(effrBp,   "EFFR−IORB (bp)", color=color.fuchsia, linewidth=2)
+hline(0,        "0",    color=color.gray,   linestyle=hline.style_dotted)
+hline(tenseMax, "緊張", color=color.yellow, linestyle=hline.style_dashed)
+hline(numbMax,  "癱瘓", color=color.red,    linestyle=hline.style_dashed)
+plotshape(paralyzed and not paralyzed[1], "確認癱瘓", shape.triangledown, location.top, color.red, size=size.tiny)
+bgcolor(na(spreadBp) ? na : allOk ? color.new(color.green, 90) : color.new(color.red, 92))
+
+// ── 狀態表 ──
+mark(bool ok)   => ok ? "✅" : "❌"
+dateTxt(int t)  => na(t) ? "—" : str.format_time(t, "yyyy-MM-dd", "UTC")   // FRED 時間戳是 UTC 00:00，用交易所時區會少一天
+freshCol(int t) => na(t) or (timenow - t) / 86400000.0 > staleDays ? color.red : color.gray
+
+var table tb = table.new(position.top_right, 5, 6, border_width=1, bgcolor=color.new(color.black, 20))
+if barstate.islast
+    table.cell(tb, 0, 0, "條件", text_color=color.white)
+    table.cell(tb, 1, 0, "目前", text_color=color.white)
+    table.cell(tb, 2, 0, "門檻", text_color=color.white)
+    table.cell(tb, 3, 0, "",     text_color=color.white)
+    table.cell(tb, 4, 0, "更新", text_color=color.white)
+
+    table.cell(tb, 0, 1, "SOFR−IORB", text_color=color.white)
+    table.cell(tb, 1, 1, str.tostring(spreadBp, "#.#") + "bp " + stateTxt, text_color=stateCol)
+    table.cell(tb, 2, 1, "≤" + str.tostring(tenseMax) + "bp（連" + str.tostring(overTense) + "/" + str.tostring(persistN) + "）", text_color=color.white)
+    table.cell(tb, 3, 1, mark(c1))
+    table.cell(tb, 4, 1, dateTxt(math.min(tSofr, tIorb)), text_color=freshCol(math.min(tSofr, tIorb)))
+
+    table.cell(tb, 0, 2, "CCC 利差", text_color=color.white)
+    table.cell(tb, 1, 2, str.tostring(ccc, "#.##") + "%", text_color=color.white)
+    table.cell(tb, 2, 2, (cccDrop > 0 ? "≤" : "<") + str.tostring(cccTh, "#.##") + "%（" + str.tostring(cccLen) + "日高" + str.tostring(cccHi, "#.##") + "−" + str.tostring(cccDrop) + "%）", text_color=color.white)
+    table.cell(tb, 3, 2, mark(c2))
+    table.cell(tb, 4, 2, dateTxt(tCcc), text_color=freshCol(tCcc))
+
+    table.cell(tb, 0, 3, "VIX", text_color=color.white)
+    table.cell(tb, 1, 3, str.tostring(vix, "#.##"), text_color=color.white)
+    table.cell(tb, 2, 3, "≤" + str.tostring(vixTh, "#.##"), text_color=color.white)
+    table.cell(tb, 3, 3, mark(c3))
+    table.cell(tb, 4, 3, dateTxt(tVix), text_color=freshCol(tVix))
+
+    table.cell(tb, 0, 4, "EFFR−IORB", text_color=color.white)
+    table.cell(tb, 1, 4, str.tostring(effrBp, "#.#") + "bp " + effrTxt, text_color=effrCol)
+    table.cell(tb, 2, 4, "≤" + str.tostring(effrMax) + "bp（輔助）", text_color=color.white)
+    table.cell(tb, 3, 4, effrSpread ? "⚠️" : "—")
+    table.cell(tb, 4, 4, dateTxt(math.min(tEffr, tIorb)), text_color=freshCol(math.min(tEffr, tIorb)))
+
+    // SOFR 條件失敗時，用 EFFR 區分壓力是局部還是擴散
+    verdict = allOk ? "可視為反轉" : not c1 ? (effrSpread ? "技術性反彈（資金壓力擴散）" : "技術性反彈（repo 局部壓力）") : "技術性反彈"
+    table.cell(tb, 0, 5, "判定", text_color=color.white)
+    table.cell(tb, 1, 5, verdict, text_color=allOk ? color.lime : color.red)
+    table.cell(tb, 2, 5, "")
+    table.cell(tb, 3, 5, "")
+    table.cell(tb, 4, 5, "")
+
+// ── 警報 ──
+alertcondition(paralyzed and not paralyzed[1], "確認癱瘓",   "SOFR−IORB 連續超過癱瘓線")
+alertcondition(allOk and not allOk[1],         "三條件全過", "流動性三條件全部通過")
+alertcondition(not allOk and allOk[1],         "條件失效",   "流動性三條件有一項失效")
+alertcondition(effrSpread and not effrSpread[1], "EFFR 擴散", "EFFR 升到 IORB 以上，資金壓力從 repo 擴散到聯邦基金市場")

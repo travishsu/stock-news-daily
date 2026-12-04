@@ -8,3 +8,9 @@ subtitles/
 .env
 .venv/
 __pycache__/
+.DS_Store
+
+notes/stock-timeline/*.md
+
+# 個人財務資料，不進 git
+notes/private/

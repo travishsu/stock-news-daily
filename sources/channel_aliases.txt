@@ -1,0 +1,57 @@
+# 頻道名稱 → handle 正規化映射（過渡層）＋ 頻道對應的市場
+#
+# 日報從 2026-09-19 起會在每個頻道區塊帶上 `- **來源**：@handle`（取自字幕檔名前綴），
+# 回測優先讀該欄位。這份檔案負責把舊日報、以及偶爾漏寫的區塊裡的自由文字名稱對回 handle。
+#
+# 格式：@handle | 市場 | 顯示名稱 | 別名 | 別名 | ...
+#
+# 市場欄位決定回測拿哪個指數當 ground truth：
+#   tw → 台股加權指數 ^TWII       us → NASDAQ ^IXIC
+# 填的是該頻道「多數時候在講哪個盤」，兩邊都談的（如股癌、游庭皓）以主場為準，
+# 這是人為判斷，覺得不對就改這一欄，回測會跟著變。
+#
+# 名稱比對規則（scripts/channel_registry.py）：
+#   - 忽略大小寫、空白、全半形、連接與標點符號
+#   - handle 本身（去掉 @）自動成為別名，所以名稱裡寫 @007rich 或 (007rich) 都能對上
+#   - 先試完全相同 → 再試開頭相符 → 最後試包含，取最長的鍵
+#   因此這裡只需要列「基礎名稱」，不必列 `（第一集）`、`（Podcast）` 這類變體。
+#
+# handle 不在 sources/channels.txt、podcasts.txt、playlists.txt 裡的，代表是已下架的來源，
+# 只為了讓舊日報仍能歸戶而保留。
+
+# ── YouTube 頻道 ──────────────────────────────────────────────────────────────
+@yutinghaofinance | tw | 游庭皓的財經皓角 | 游庭皓 | 財經皓角 | 早晨財經速解讀 | 游庭皓的財經皂漠
+@kukantieh | us | 股乾爹 KuKanTieh | 股乾爹 | KuKanTieh
+@nanashuomeigu | us | NaNa說美股 | NaNa 說美股 | NaNa说美股 | NaNa
+@miulaviewpoint | us | M觀點 | M 觀點 | Miula
+@汪潔民-財富汪得福 | tw | 汪潔民-財富汪得福 | 汪潔民 | 財富汪得福
+@EBCmoneyshow | tw | 理財達人秀 | 理財達人秀 EBCmoneyshow | EBC理財達人秀 | EBC 理財達人秀 | EBC財經台
+@riverstockshow | tw | 李兆華 River | 李兆華River | River 李兆華 | 李兆華 | 兆華艾綸說 | 兆華艾倫說
+@007rich | tw | 陳柏宏分析師 | 陳柏宏 | 陳柏宏分析師-摩爾證券投顧 | 007理財筆記 | 007 理財 | 財富密碼
+@588vip | tw | 楊惠宇分析師 | 楊惠宇 | 楊惠宇分析師-摩爾證券投顧
+@win58899 | tw | 江國中分析師 | 江國中 | 江國中分析師-摩爾證券投顧
+@oldwangstock | tw | 老王愛說笑 | 老王 | 老王不說股 | 老王不只三分鐘 | 老王股市 | 老王愛說股 | 浦男搜股
+@jcinsight | us | 財女珍妮 | JC Insight | JCInsight | JC 財經觀點
+@henren778 | us | 一个狠人 | 一個狠人 | 狠人
+@RealHousemaidDigest | tw | Real Housemaid Digest | RealHousemaidDigest | Housemaid Digest
+@YahooFinance | us | Yahoo Finance
+@Bloomberg | us | Bloomberg Television | Bloomberg
+@CNBCtelevision | us | CNBC Television | CNBC
+@RealEismanPlaybook | us | Steve Eisman | Real Eisman Playbook | The Real Eisman Playbook | Steve Eisman Playbook | The Weekly Wrap
+@PBoyle | us | Patrick Boyle
+@AswathDamodaranonValuation | us | Aswath Damodaran
+@MoneyMacro | us | Money & Macro
+
+# ── Podcast ──────────────────────────────────────────────────────────────────
+@gooaye | tw | 股癌 Gooaye | 股癌
+@macromicro | us | MacroMicro 財經M平方 | 財經M平方 | 財經 M 平方
+@statementdog | tw | 財報狗
+@財經一路發 | tw | 財經一路發
+@沈雲驄說財經 | tw | 沈雲驄說財經 | 沈雲驄
+@allin | us | All-In Podcast | All-In | AllIn
+@兆華與股惑仔 | tw | 兆華與股惑仔
+@wealthmag | tw | 財訊雙週刊 | 財訊 | 老謝開講 | 謝金河 | 謝金河老謝開講 | Wealth Magazine | Wealthmag
+
+# ── YouTube 播放清單 ─────────────────────────────────────────────────────────
+madmoney | us | Mad Money (CNBC) | Mad Money | CNBC Mad Money | Jim Cramer
+bloombergtech | us | Bloomberg Technology | Bloomberg Tech

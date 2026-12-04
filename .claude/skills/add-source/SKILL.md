@@ -13,6 +13,7 @@ description: 新增或移除日報的資料來源（YouTube 頻道、Podcast RSS
 | Podcast RSS | `sources/podcasts.txt` | `@handle  rss_url  頻道名稱` |
 | YouTube 播放清單 | `sources/playlists.txt` | `name  playlist_url` |
 | Whisper 提示詞 | `sources/whisper_prompts.txt` | `@handle<TAB>提示詞文字` |
+| 名稱對照 | `sources/channel_aliases.txt` | `@handle \| 顯示名稱 \| 別名 \| ...` |
 
 ## 新增來源
 
@@ -29,9 +30,13 @@ description: 新增或移除日報的資料來源（YouTube 頻道、Podcast RSS
    - `channels.txt` 有「中文頻道」和「英文頻道」兩個區塊，加在對應區塊末尾
    - `playlists.txt` 的 name 不加 `@`，直接是短識別名（如 `madmoney`）
 
-4. **Podcast 的 Whisper 提示詞**：新增 Podcast 時，詢問是否要加 Whisper 初始提示詞（中文 Podcast 建議加，有助於轉錄準確度）。若要加，同時更新 `sources/whisper_prompts.txt`，格式：`@handle<TAB>提示詞`
+4. **名稱對照**：在 `sources/channel_aliases.txt` 對應區塊加一行
+   `@handle | 顯示名稱 | 常見別名...`（主持人名、節目別名、英文名）。日報與回測用這張表
+   統一顯示名稱，漏掉的話該頻道在回測裡只會顯示 handle。
 
-5. **驗證（選用）**：詢問使用者是否要立即驗證能否抓取：
+5. **Podcast 的 Whisper 提示詞**：新增 Podcast 時，詢問是否要加 Whisper 初始提示詞（中文 Podcast 建議加，有助於轉錄準確度）。若要加，同時更新 `sources/whisper_prompts.txt`，格式：`@handle<TAB>提示詞`
+
+6. **驗證（選用）**：詢問使用者是否要立即驗證能否抓取：
    - YouTube 頻道：`bash scripts/fetch.sh @handle`
    - Podcast：`uv run scripts/fetch_podcast.py @handle`
 
@@ -40,6 +45,7 @@ description: 新增或移除日報的資料來源（YouTube 頻道、Podcast RSS
 1. 讀取對應檔案，找到該行
 2. 用 Edit 工具精確移除該行
 3. 若 `whisper_prompts.txt` 有對應行，一併移除
+4. `channel_aliases.txt` 的那行**不要刪**：舊日報還會提到這個頻道，刪了就歸不了戶
 
 ## 注意事項
 

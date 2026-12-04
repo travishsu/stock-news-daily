@@ -1,0 +1,122 @@
+//@version=6
+// 高收益債信用利差疊圖：BB（防火牆）vs CCC（最爛一層）
+// 判讀：只有 CCC 擴大 = 局部淘汰；BB 也跟著擴大 = 壓力擴散成整體信用緊縮
+// 相關筆記：notes/neocloud-credit-liquidity-watch.md
+//
+// 預設是 OAS（利差）。要看殖利率，代號後面加 EY，例如 FRED:BAMLH0A1HYBBEY、FRED:BAMLH0A3HYCEY
+// BB 約 2%、CCC 約 14%，同一個刻度下 BB 會被壓成一條平線，所以預設用「相對 N 日前 (%)」
+// 掛在日線圖；FRED 資料晚一天更新，假日會沿用前值（看到變化為 0 要懷疑資料過時）
+indicator("BB vs CCC 信用利差", shorttitle="BB/CCC", overlay=false, precision=2)
+
+// ── 資料來源 ──
+gSrc   = "資料來源"
+bbSym  = input.symbol("FRED:BAMLH0A1HYBB", "BB",  group=gSrc)
+bSym   = input.symbol("FRED:BAMLH0A2HYB",  "B",   group=gSrc)
+cccSym = input.symbol("FRED:BAMLH0A3HYC",  "CCC", group=gSrc)
+showB  = input.bool(false, "顯示 B", group=gSrc)
+
+// ── 顯示 ──
+gView = "顯示"
+mode  = input.string("相對 N 日前 (%)", "顯示方式", options=["原始值", "相對 N 日前 (%)", "Z-score", "CCC/BB 比值"], group=gView)
+lookN = input.int(60, "N（相對變化／Z-score 回看 K 棒數）", minval=5, group=gView)
+
+// ── 門檻（原始值模式才畫線） ──
+gTh    = "門檻（原始值模式才畫線）"
+bbWarn = input.float(2.3,  "BB 警戒 (%)",  group=gTh)
+bbRed  = input.float(2.5,  "BB 擴散 (%)",  group=gTh)
+cccRed = input.float(15.0, "CCC 警戒 (%)", group=gTh)
+
+// ── 訊號 ──
+gSig      = "訊號"
+hiLen     = input.int(60, "滾動高點 K 棒數", minval=5, group=gSig)
+chgLen    = input.int(20, "表格變化 K 棒數", minval=1, group=gSig)
+staleDays = input.int(5,  "資料超過幾天未更新就標紅", minval=1, group=gSig)
+
+// ── 取資料（日線） ──
+bb   = request.security(bbSym,  "D", close)
+b    = request.security(bSym,   "D", close)
+ccc  = request.security(cccSym, "D", close)
+tBb  = request.security(bbSym,  "D", time)
+tB   = request.security(bSym,   "D", time)
+tCcc = request.security(cccSym, "D", time)
+
+ratio = ccc / bb   // CCC 是 BB 的幾倍；兩者同漲時比值下降，代表壓力往上層擴散
+
+// ── 轉換（每根 K 棒都計算，避免條件式呼叫 ta 函式） ──
+xf(float v) =>
+    float pct = (v / v[lookN] - 1) * 100
+    float z   = (v - ta.sma(v, lookN)) / ta.stdev(v, lookN)
+    mode == "原始值" ? v : mode == "Z-score" ? z : pct
+
+bbX  = xf(bb)
+bX   = xf(b)
+cccX = xf(ccc)
+
+isRaw   = mode == "原始值"
+isRatio = mode == "CCC/BB 比值"
+
+// ── 繪圖 ──
+plot(isRatio ? na : bbX,                "BB",     color=color.aqua,   linewidth=2)
+plot(isRatio or not showB ? na : bX,    "B",      color=color.yellow, linewidth=1)
+plot(isRatio ? na : cccX,               "CCC",    color=color.red,    linewidth=2)
+plot(isRatio ? ratio : na,              "CCC/BB", color=color.orange, linewidth=2)
+
+plot(isRaw ? bbWarn : na,               "BB 警戒",  color=color.new(color.aqua, 50), style=plot.style_linebr)
+plot(isRaw ? bbRed  : na,               "BB 擴散",  color=color.new(color.aqua, 0),  style=plot.style_linebr)
+plot(isRaw ? cccRed : na,               "CCC 警戒", color=color.new(color.red, 50),  style=plot.style_linebr)
+plot(isRaw or isRatio ? na : 0,         "0",        color=color.gray,                style=plot.style_linebr)
+
+// ── 擴散訊號 ──
+// 含當根取高點、用 >=：FRED 晚發布時新高會被沿用好幾根 K 棒
+bbHi      = bb  >= ta.highest(bb,  hiLen)
+cccHi     = ccc >= ta.highest(ccc, hiLen)
+spreadAll = bbHi and cccHi          // BB 與 CCC 同在滾動高點 → 擴散
+localOnly = cccHi and not bbHi      // 只有 CCC 在高點 → 局部
+bbBreak   = ta.crossover(bb, bbRed)
+
+bgcolor(spreadAll ? color.new(color.red, 85) : localOnly ? color.new(color.orange, 90) : na)
+
+// ── 狀態表 ──
+dateTxt(int t)  => na(t) ? "—" : str.format_time(t, "yyyy-MM-dd", "UTC")   // FRED 時間戳是 UTC 00:00
+freshCol(int t) => na(t) or (timenow - t) / 86400000.0 > staleDays ? color.red : color.gray
+
+var table tb = table.new(position.top_right, 5, 6, border_width=1, bgcolor=color.new(color.black, 20))
+
+row(int r, string name, string val, string chg, string hi, int t, color c) =>
+    table.cell(tb, 0, r, name, text_color=c)
+    table.cell(tb, 1, r, val,  text_color=color.white)
+    table.cell(tb, 2, r, chg,  text_color=color.white)
+    table.cell(tb, 3, r, hi,   text_color=color.white)
+    table.cell(tb, 4, r, dateTxt(t), text_color=freshCol(t))
+
+bpChg(float v) => str.tostring((v - v[chgLen]) * 100, "+#;-#") + "bp"
+bbChgTxt  = bpChg(bb)
+bChgTxt   = bpChg(b)
+cccChgTxt = bpChg(ccc)
+ratioChg  = ratio - ratio[chgLen]
+bbHiVal   = ta.highest(bb,  hiLen)
+bHiVal    = ta.highest(b,   hiLen)
+cccHiVal  = ta.highest(ccc, hiLen)
+
+if barstate.islast
+    table.cell(tb, 0, 0, "",                                       text_color=color.white)
+    table.cell(tb, 1, 0, "最新",                                   text_color=color.white)
+    table.cell(tb, 2, 0, str.tostring(chgLen) + " 根變化",         text_color=color.white)
+    table.cell(tb, 3, 0, str.tostring(hiLen) + " 根高點",          text_color=color.white)
+    table.cell(tb, 4, 0, "更新",                                   text_color=color.white)
+
+    row(1, "BB",  str.tostring(bb,  "#.##") + "%", bbChgTxt,  str.tostring(bbHiVal,  "#.##") + "%", tBb,  color.aqua)
+    row(2, "B",   str.tostring(b,   "#.##") + "%", bChgTxt,   str.tostring(bHiVal,   "#.##") + "%", tB,   color.yellow)
+    row(3, "CCC", str.tostring(ccc, "#.##") + "%", cccChgTxt, str.tostring(cccHiVal, "#.##") + "%", tCcc, color.red)
+    row(4, "CCC/BB", str.tostring(ratio, "#.##") + "x", str.tostring(ratioChg, "+#.##;-#.##"), "", math.min(tBb, tCcc), color.orange)
+
+    verdict = spreadAll ? "擴散：BB 與 CCC 同在高點" : localOnly ? "局部：只有 CCC 在高點" : bb >= bbRed ? "BB 超過擴散線" : "未見擴散"
+    vCol    = spreadAll or bb >= bbRed ? color.red : localOnly ? color.orange : color.lime
+    table.cell(tb, 0, 5, "判讀", text_color=color.white)
+    table.cell(tb, 1, 5, verdict, text_color=vCol)
+    table.merge_cells(tb, 1, 5, 4, 5)
+
+// ── 警報 ──
+alertcondition(spreadAll and not spreadAll[1], "信用壓力擴散", "BB 與 CCC 同時在滾動高點")
+alertcondition(localOnly and not localOnly[1], "CCC 局部壓力", "只有 CCC 在滾動高點，BB 沒跟")
+alertcondition(bbBreak,                        "BB 突破擴散線", "BB OAS 突破擴散門檻")
